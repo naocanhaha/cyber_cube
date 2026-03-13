@@ -869,6 +869,15 @@ export class RubiksCube {
     else if (Math.abs(rotationAxis.y) > 0.5) this.dragState.rotationLayer = Math.round(pos.y);
     else this.dragState.rotationLayer = Math.round(pos.z);
     
+    // 检查是否为中间层 (layer === 0)
+    // 如果是中间层，则不启动拖拽，以保证求解器状态的一致性
+    if (this.dragState.rotationLayer === 0) {
+      console.warn('Middle layer rotation is disabled to maintain solver state consistency');
+      this.dragState.isLocked = false;
+      this.dragState.rotationAxis = null;
+      return;
+    }
+    
     // 初始化旋转组
     this.initRotationGroup();
   }
@@ -925,7 +934,7 @@ export class RubiksCube {
     // 这是一个复杂的几何问题，通常通过试错或严格的向量分析解决
     // 这里使用一个系数，稍后可能需要根据具体轴调整
     
-    let angle = (projection / PIXELS_PER_90_DEG) * (Math.PI / 2);
+    let angle = -(projection / PIXELS_PER_90_DEG) * (Math.PI / 2);
     
     // 修正旋转方向
     // 旋转轴 cross 移动轴 = 法线 -> 正向
