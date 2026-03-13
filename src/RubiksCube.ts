@@ -1048,8 +1048,15 @@ export class RubiksCube {
 
   // 根据轴和角度获取 Rotation 字符串
   private getRotationFromAxisAngle(axis: THREE.Vector3, angle: number, layer: number): Rotation | null {
+    // 标准化旋转轴和角度：确保轴是正向的 (1,0,0), (0,1,0), (0,0,1)
+    // 如果轴是负向的，反转角度
+    let normalizedAngle = angle;
+    if (axis.x < -0.5 || axis.y < -0.5 || axis.z < -0.5) {
+      normalizedAngle = -angle;
+    }
+    
     // 规范化角度到 (-PI, PI]
-    let normAngle = angle % (Math.PI * 2);
+    let normAngle = normalizedAngle % (Math.PI * 2);
     if (normAngle > Math.PI) normAngle -= Math.PI * 2;
     if (normAngle <= -Math.PI) normAngle += Math.PI * 2;
     
@@ -1059,7 +1066,7 @@ export class RubiksCube {
     
     let face: string = '';
     
-    // 确定面
+    // 确定面 (使用绝对值判断轴)
     if (Math.abs(axis.x) > 0.5) { // X轴
       if (layer === 1) face = 'R';
       else if (layer === -1) face = 'L';
