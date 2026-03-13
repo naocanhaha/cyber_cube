@@ -63,7 +63,7 @@ export class RubiksCube {
   private animationQueue: Rotation[] = [];
   
   // 状态追踪器（使用cubejs）
-  private cubeState: any = null;
+  private cubeState: any;
   
   // 操作历史记录
   private moveHistory: Rotation[] = [];
@@ -101,6 +101,8 @@ export class RubiksCube {
     try {
       // @ts-ignore
       this.cubeState = new Cube();
+      // @ts-ignore
+      Cube.initSolver();
     } catch (e) {
       console.error('Failed to initialize cubejs:', e);
     }
@@ -112,7 +114,7 @@ export class RubiksCube {
     this.onRotateCallback = callback;
   }
   
-  // 设置方向变化回调
+  // 设置方向变化回调（不再使用，保留接口兼容）
   public setOnDirectionChangeCallback(callback: (directions: RotationDirection[], currentIndex: number, clickX: number, clickY: number) => void): void {
     this.onDirectionChangeCallback = callback;
   }

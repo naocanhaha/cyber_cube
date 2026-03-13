@@ -748,50 +748,6 @@ function initScene(): void {
     checkAndCelebrate();
   });
   
-  // 设置方向变化回调
-  rubiksCube.setOnDirectionChangeCallback((directions, currentIndex, clickX, clickY) => {
-    const indicator = document.getElementById('directionIndicator');
-    if (!indicator) return;
-    
-    if (directions.length === 0) {
-      indicator.style.display = 'none';
-      return;
-    }
-    
-    indicator.style.display = 'block';
-    
-    // 设置指示器位置为点击位置
-    indicator.style.left = clickX + 'px';
-    indicator.style.top = clickY + 'px';
-    indicator.style.transform = 'translate(-50%, -50%)';
-    
-    // 更新每个扇区
-    const sectors = indicator.querySelectorAll('.direction-sector');
-    sectors.forEach((sector, index) => {
-      const label = sector.querySelector('.sector-label');
-      if (index < directions.length) {
-        sector.classList.remove('disabled');
-        if (label) label.textContent = directions[index].label;
-        if (index === currentIndex) {
-          sector.classList.add('active');
-        } else {
-          sector.classList.remove('active');
-        }
-      } else {
-        sector.classList.add('disabled');
-        if (label) label.textContent = '';
-        sector.classList.remove('active');
-      }
-    });
-    
-    // 定位指示器到鼠标位置
-    if (currentIndex >= 0) {
-      indicator.classList.add('has-selection');
-    } else {
-      indicator.classList.remove('has-selection');
-    }
-  });
-
   // 初始化Kociemba求解器（异步）
   initKociembaSolver().then(() => {
     updateStatus('求解器就绪');
