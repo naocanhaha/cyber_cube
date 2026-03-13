@@ -35,17 +35,23 @@ export interface RotationDirection {
   angle: number;            // 旋转角度 (+/- π/2)
 }
 
-// 拖拽状态 - 简化版
+// 拖拽状态 - 增强版
 export interface DragState {
   isActive: boolean;
   hitCubie: THREE.Mesh | null;
   hitFaceNormal: THREE.Vector3;  // 点击的面法线（世界坐标）
-  hitInitialPosition: THREE.Vector3;  // 点击时方块的初始位置
-  startScreenPos: { x: number; y: number };
-  // 可选的旋转方向（4个）
-  availableDirections: RotationDirection[];
-  // 当前选中的方向索引
-  currentDirectionIndex: number;
+  startScreenPos: THREE.Vector2; // 拖拽起始屏幕坐标
+  currentScreenPos: THREE.Vector2; // 当前屏幕坐标
+  
+  // 拖拽锁定状态
+  isLocked: boolean;             // 是否已锁定旋转轴
+  rotationAxis: THREE.Vector3 | null; // 锁定的旋转轴 (世界坐标)
+  rotationLayer: number;         // 旋转层级 (x/y/z 坐标值)
+  rotationGroup: THREE.Group | null; // 临时旋转组
+  currentAngle: number;          // 当前旋转角度
+  
+  // 辅助信息
+  moveAxis: THREE.Vector3 | null; // 鼠标移动方向对应的世界轴
 }
 
 export class RubiksCube {
@@ -81,10 +87,14 @@ export class RubiksCube {
       isActive: false,
       hitCubie: null,
       hitFaceNormal: new THREE.Vector3(),
-      hitInitialPosition: new THREE.Vector3(),
-      startScreenPos: { x: 0, y: 0 },
-      availableDirections: [],
-      currentDirectionIndex: -1
+      startScreenPos: new THREE.Vector2(),
+      currentScreenPos: new THREE.Vector2(),
+      isLocked: false,
+      rotationAxis: null,
+      rotationLayer: 0,
+      rotationGroup: null,
+      currentAngle: 0,
+      moveAxis: null
     };
     
     // 初始化cubejs状态追踪器
@@ -730,209 +740,147 @@ export class RubiksCube {
     });
   }
   
-  // 开始拖拽 - 简化版：点击后高亮并计算可选方向
+  // 开始拖拽
   public startDrag(mouse: THREE.Vector2, camera: THREE.Camera, screenX: number, screenY: number): boolean {
     if (this.isAnimating) return false;
     
     const result = this.intersectCubie(mouse, camera);
     if (!result) return false;
     
-    // 高亮方块
-    this.highlightCubie(result.cubie, true);
-    
-    // 计算可能的旋转方向（4个）
-    const directions = this.calculateAvailableDirections(
-      result.cubie.position.clone(),
-      result.faceNormal
-    );
-    
+    // 初始化拖拽状态
     this.dragState = {
       isActive: true,
       hitCubie: result.cubie,
       hitFaceNormal: result.faceNormal.clone(),
-      hitInitialPosition: result.cubie.position.clone(),
-      startScreenPos: { x: screenX, y: screenY },
-      availableDirections: directions,
-      currentDirectionIndex: -1
+      startScreenPos: new THREE.Vector2(screenX, screenY),
+      currentScreenPos: new THREE.Vector2(screenX, screenY),
+      isLocked: false,
+      rotationAxis: null,
+      rotationLayer: 0,
+      rotationGroup: null,
+      currentAngle: 0,
+      moveAxis: null
     };
     
-    // 通知UI显示方向指示器
-    if (this.onDirectionChangeCallback) {
-      this.onDirectionChangeCallback(directions, -1, screenX, screenY);
-    }
+    // 高亮被点击的方块（可选）
+    // this.highlightCubie(result.cubie, true);
     
     return true;
   }
-  
-  // 根据点击位置和面法线计算可选的旋转方向
-  private calculateAvailableDirections(hitPos: THREE.Vector3, faceNormal: THREE.Vector3): RotationDirection[] {
-    const directions: RotationDirection[] = [];
-    const absX = Math.abs(faceNormal.x);
-    const absY = Math.abs(faceNormal.y);
-    const absZ = Math.abs(faceNormal.z);
-    
-    // 根据点击的面确定可能的旋转
-    if (absY >= absX && absY >= absZ) {
-      // 点击上/下面 (U/D)
-      const layer = Math.round(hitPos.y);
-      if (layer === 1) {
-        // U面：可以旋转 U/U' 或该列的 R/L/F/B
-        directions.push({ rotation: 'U', label: 'U', axis: new THREE.Vector3(0, 1, 0), layer: 1, angle: -Math.PI / 2 });
-        directions.push({ rotation: "U'", label: "U'", axis: new THREE.Vector3(0, 1, 0), layer: 1, angle: Math.PI / 2 });
-      } else if (layer === -1) {
-        // D面
-        directions.push({ rotation: 'D', label: 'D', axis: new THREE.Vector3(0, 1, 0), layer: -1, angle: Math.PI / 2 });
-        directions.push({ rotation: "D'", label: "D'", axis: new THREE.Vector3(0, 1, 0), layer: -1, angle: -Math.PI / 2 });
-      }
-      // 添加列旋转
-      const colX = Math.round(hitPos.x);
-      if (colX === 1) {
-        directions.push({ rotation: 'R', label: 'R', axis: new THREE.Vector3(1, 0, 0), layer: 1, angle: -Math.PI / 2 });
-        directions.push({ rotation: "R'", label: "R'", axis: new THREE.Vector3(1, 0, 0), layer: 1, angle: Math.PI / 2 });
-      } else if (colX === -1) {
-        directions.push({ rotation: 'L', label: 'L', axis: new THREE.Vector3(1, 0, 0), layer: -1, angle: Math.PI / 2 });
-        directions.push({ rotation: "L'", label: "L'", axis: new THREE.Vector3(1, 0, 0), layer: -1, angle: -Math.PI / 2 });
-      } else {
-        directions.push({ rotation: 'M', label: 'M', axis: new THREE.Vector3(1, 0, 0), layer: 0, angle: Math.PI / 2 });
-        directions.push({ rotation: "M'", label: "M'", axis: new THREE.Vector3(1, 0, 0), layer: 0, angle: -Math.PI / 2 });
-      }
-    } else if (absX >= absY && absX >= absZ) {
-      // 点击左/右面 (L/R)
-      const layer = Math.round(hitPos.x);
-      if (layer === 1) {
-        directions.push({ rotation: 'R', label: 'R', axis: new THREE.Vector3(1, 0, 0), layer: 1, angle: -Math.PI / 2 });
-        directions.push({ rotation: "R'", label: "R'", axis: new THREE.Vector3(1, 0, 0), layer: 1, angle: Math.PI / 2 });
-      } else if (layer === -1) {
-        directions.push({ rotation: 'L', label: 'L', axis: new THREE.Vector3(1, 0, 0), layer: -1, angle: Math.PI / 2 });
-        directions.push({ rotation: "L'", label: "L'", axis: new THREE.Vector3(1, 0, 0), layer: -1, angle: -Math.PI / 2 });
-      }
-      // 添加行旋转
-      const colZ = Math.round(hitPos.z);
-      if (colZ === 1) {
-        directions.push({ rotation: 'F', label: 'F', axis: new THREE.Vector3(0, 0, 1), layer: 1, angle: -Math.PI / 2 });
-        directions.push({ rotation: "F'", label: "F'", axis: new THREE.Vector3(0, 0, 1), layer: 1, angle: Math.PI / 2 });
-      } else if (colZ === -1) {
-        directions.push({ rotation: 'B', label: 'B', axis: new THREE.Vector3(0, 0, 1), layer: -1, angle: Math.PI / 2 });
-        directions.push({ rotation: "B'", label: "B'", axis: new THREE.Vector3(0, 0, 1), layer: -1, angle: -Math.PI / 2 });
-      } else {
-        directions.push({ rotation: 'S', label: 'S', axis: new THREE.Vector3(0, 0, 1), layer: 0, angle: -Math.PI / 2 });
-        directions.push({ rotation: "S'", label: "S'", axis: new THREE.Vector3(0, 0, 1), layer: 0, angle: Math.PI / 2 });
-      }
-    } else {
-      // 点击前/后面 (F/B)
-      const layer = Math.round(hitPos.z);
-      if (layer === 1) {
-        directions.push({ rotation: 'F', label: 'F', axis: new THREE.Vector3(0, 0, 1), layer: 1, angle: -Math.PI / 2 });
-        directions.push({ rotation: "F'", label: "F'", axis: new THREE.Vector3(0, 0, 1), layer: 1, angle: Math.PI / 2 });
-      } else if (layer === -1) {
-        directions.push({ rotation: 'B', label: 'B', axis: new THREE.Vector3(0, 0, 1), layer: -1, angle: Math.PI / 2 });
-        directions.push({ rotation: "B'", label: "B'", axis: new THREE.Vector3(0, 0, 1), layer: -1, angle: -Math.PI / 2 });
-      }
-      // 添加行旋转
-      const colY = Math.round(hitPos.y);
-      if (colY === 1) {
-        directions.push({ rotation: 'U', label: 'U', axis: new THREE.Vector3(0, 1, 0), layer: 1, angle: -Math.PI / 2 });
-        directions.push({ rotation: "U'", label: "U'", axis: new THREE.Vector3(0, 1, 0), layer: 1, angle: Math.PI / 2 });
-      } else if (colY === -1) {
-        directions.push({ rotation: 'D', label: 'D', axis: new THREE.Vector3(0, 1, 0), layer: -1, angle: Math.PI / 2 });
-        directions.push({ rotation: "D'", label: "D'", axis: new THREE.Vector3(0, 1, 0), layer: -1, angle: -Math.PI / 2 });
-      } else {
-        directions.push({ rotation: 'E', label: 'E', axis: new THREE.Vector3(0, 1, 0), layer: 0, angle: Math.PI / 2 });
-        directions.push({ rotation: "E'", label: "E'", axis: new THREE.Vector3(0, 1, 0), layer: 0, angle: -Math.PI / 2 });
-      }
-    }
-    
-    return directions;
+
+  // 辅助方法：将世界向量投影到屏幕空间
+  private projectVectorToScreen(vector: THREE.Vector3, camera: THREE.Camera): THREE.Vector2 {
+    const v = vector.clone();
+    v.project(camera);
+    // 注意：这里的v是NDC坐标 (-1到1)
+    // 实际上我们需要的是方向，所以直接用NDC方向即可，或者转换到屏幕像素空间
+    // 为了与screenX/Y一致，我们只关心相对方向，所以NDC足够
+    return new THREE.Vector2(v.x, -v.y).normalize(); // y轴在屏幕上是向下的，project后y向上，所以取反
   }
-  
-  // 处理鼠标移动 - 根据角度确定选择的方向
-  public handleDragMove(screenX: number, screenY: number): void {
+
+  // 处理拖拽移动
+  public handleDragMove(screenX: number, screenY: number, camera: THREE.Camera): void {
     if (!this.dragState.isActive || this.isAnimating) return;
-    if (this.dragState.availableDirections.length === 0) return;
     
+    this.dragState.currentScreenPos.set(screenX, screenY);
     const deltaX = screenX - this.dragState.startScreenPos.x;
     const deltaY = screenY - this.dragState.startScreenPos.y;
     
-    // 移动距离阈值
-    const MOVE_THRESHOLD = 30;
-    const distance = Math.sqrt(deltaX * deltaX + deltaY * deltaY);
+    // 如果尚未锁定旋转轴
+    if (!this.dragState.isLocked) {
+      // 移动距离阈值
+      const MOVE_THRESHOLD = 10;
+      const distance = Math.sqrt(deltaX * deltaX + deltaY * deltaY);
+      
+      if (distance < MOVE_THRESHOLD) return;
+      
+      // 确定旋转轴
+      this.determineRotationAxis(deltaX, deltaY, camera);
+    } 
     
-    const clickX = this.dragState.startScreenPos.x;
-    const clickY = this.dragState.startScreenPos.y;
+    // 如果已锁定，更新旋转角度
+    if (this.dragState.isLocked && this.dragState.rotationAxis && this.dragState.rotationGroup) {
+      this.updateDragRotation(deltaX, deltaY, camera);
+    }
+  }
+
+  // 确定旋转轴
+  private determineRotationAxis(deltaX: number, deltaY: number, camera: THREE.Camera): void {
+    const normal = this.dragState.hitFaceNormal;
+    const moveVector = new THREE.Vector2(deltaX, deltaY).normalize();
     
-    if (distance < MOVE_THRESHOLD) {
-      // 未超过阈值，取消选择
-      if (this.dragState.currentDirectionIndex !== -1) {
-        this.dragState.currentDirectionIndex = -1;
-        if (this.onDirectionChangeCallback) {
-          this.onDirectionChangeCallback(this.dragState.availableDirections, -1, clickX, clickY);
-        }
-      }
-      return;
+    // 定义可能的移动轴（世界坐标）
+    // 对于每个面法线，有两个正交的世界轴可供移动
+    let axis1: THREE.Vector3, axis2: THREE.Vector3;
+    
+    if (Math.abs(normal.x) > 0.5) { // R/L 面 (Normal X) -> 移动 Y 或 Z
+      axis1 = new THREE.Vector3(0, 1, 0); // Y
+      axis2 = new THREE.Vector3(0, 0, 1); // Z
+    } else if (Math.abs(normal.y) > 0.5) { // U/D 面 (Normal Y) -> 移动 X 或 Z
+      axis1 = new THREE.Vector3(1, 0, 0); // X
+      axis2 = new THREE.Vector3(0, 0, 1); // Z
+    } else { // F/B 面 (Normal Z) -> 移动 X 或 Y
+      axis1 = new THREE.Vector3(1, 0, 0); // X
+      axis2 = new THREE.Vector3(0, 1, 0); // Y
     }
     
-    // 计算角度（0度为右，逆时针为正）
-    const angle = Math.atan2(-deltaY, deltaX); // Y轴向下为正，所以取负
-    const degrees = ((angle * 180 / Math.PI) + 360) % 360;
+    // 投影到屏幕空间
+    const screenAxis1 = this.projectVectorToScreen(axis1, camera);
+    const screenAxis2 = this.projectVectorToScreen(axis2, camera);
     
-    // 将360度划分为4个扇区（每个90度），对应4个方向
-    // 扇区0: 315-45度 (右), 扇区1: 45-135度 (上), 扇区2: 135-225度 (左), 扇区3: 225-315度 (下)
-    let sector: number;
-    if (degrees >= 315 || degrees < 45) {
-      sector = 0;
-    } else if (degrees >= 45 && degrees < 135) {
-      sector = 1;
-    } else if (degrees >= 135 && degrees < 225) {
-      sector = 2;
+    // 计算点积（相似度）
+    const dot1 = Math.abs(moveVector.dot(screenAxis1));
+    const dot2 = Math.abs(moveVector.dot(screenAxis2));
+    
+    // 选择对齐度更高的轴作为移动轴
+    // 注意：移动轴决定了旋转轴
+    // 如果沿 axis1 移动，则绕 axis2 旋转（或其叉积方向）
+    // 对于魔方：
+    // 沿 Y 移动 -> 绕 Z (或 X? 取决于面) 旋转
+    // 让我们简化：移动轴和旋转轴是正交的（并且都在面上）
+    
+    let moveAxis: THREE.Vector3;
+    let rotationAxis: THREE.Vector3;
+    
+    if (dot1 > dot2) {
+      moveAxis = axis1;
+      // 旋转轴是面法线和移动轴的叉积
+      rotationAxis = new THREE.Vector3().crossVectors(moveAxis, normal).normalize();
+      // 修正：确保旋转轴是主要轴之一 (X, Y, Z)
+      rotationAxis.x = Math.round(rotationAxis.x);
+      rotationAxis.y = Math.round(rotationAxis.y);
+      rotationAxis.z = Math.round(rotationAxis.z);
     } else {
-      sector = 3;
+      moveAxis = axis2;
+      rotationAxis = new THREE.Vector3().crossVectors(moveAxis, normal).normalize();
+      rotationAxis.x = Math.round(rotationAxis.x);
+      rotationAxis.y = Math.round(rotationAxis.y);
+      rotationAxis.z = Math.round(rotationAxis.z);
     }
     
-    // 更新选中的方向
-    if (this.dragState.currentDirectionIndex !== sector) {
-      this.dragState.currentDirectionIndex = sector;
-      if (this.onDirectionChangeCallback) {
-        this.onDirectionChangeCallback(this.dragState.availableDirections, sector, clickX, clickY);
-      }
-    }
+    // 锁定状态
+    this.dragState.isLocked = true;
+    this.dragState.moveAxis = moveAxis;
+    this.dragState.rotationAxis = rotationAxis;
+    
+    // 确定旋转层
+    const pos = this.dragState.hitCubie!.position;
+    if (Math.abs(rotationAxis.x) > 0.5) this.dragState.rotationLayer = Math.round(pos.x);
+    else if (Math.abs(rotationAxis.y) > 0.5) this.dragState.rotationLayer = Math.round(pos.y);
+    else this.dragState.rotationLayer = Math.round(pos.z);
+    
+    // 初始化旋转组
+    this.initRotationGroup();
   }
-  
-  // 结束拖拽 - 执行选中的旋转
-  public async endDrag(): Promise<Rotation | null> {
-    if (!this.dragState.isActive) return null;
+
+  // 初始化旋转组
+  private initRotationGroup(): void {
+    if (!this.dragState.rotationAxis) return;
     
-    // 取消高亮
-    if (this.dragState.hitCubie) {
-      this.highlightCubie(this.dragState.hitCubie, false);
-    }
+    const axis = this.dragState.rotationAxis;
+    const layer = this.dragState.rotationLayer;
     
-    const selectedIndex = this.dragState.currentDirectionIndex;
-    const directions = this.dragState.availableDirections;
-    
-    // 如果没有选中方向，直接重置
-    if (selectedIndex < 0 || selectedIndex >= directions.length) {
-      this.resetDragState();
-      return null;
-    }
-    
-    const selected = directions[selectedIndex];
-    
-    // 重置状态
-    this.resetDragState();
-    
-    // 执行旋转
-    await this.executeRotation(selected.rotation);
-    
-    return selected.rotation;
-  }
-  
-  // 执行旋转动画
-  private async executeRotation(rotation: Rotation): Promise<void> {
-    if (this.isAnimating) return;
-    
-    const { axis, layer, angle } = this.getRotationParams(rotation);
-    
-    // 获取受影响的方块
+    // 找到所有在同一层的方块
     const affectedCubies = this.cubies.filter(cubie => {
       const pos = cubie.position;
       if (Math.abs(axis.x) > 0.5) return Math.round(pos.x) === layer;
@@ -940,43 +888,276 @@ export class RubiksCube {
       return Math.round(pos.z) === layer;
     });
     
-    // 执行动画
-    await this.animateRotation(affectedCubies, axis, angle);
+    // 创建临时组
+    this.rotationGroup = new THREE.Group();
+    this.rotationGroup.rotation.set(0, 0, 0); // 确保初始旋转为0
+    this.scene.add(this.rotationGroup);
     
-    // 更新状态
-    this.updateCubeState(rotation);
-    this.moveHistory.push(rotation);
+    // 将方块添加到组中（保持世界变换）
+    affectedCubies.forEach(cubie => {
+      this.rotationGroup!.attach(cubie);
+    });
     
-    if (this.onRotateCallback) {
-      this.onRotateCallback(rotation);
+    this.dragState.rotationGroup = this.rotationGroup;
+  }
+
+  // 更新拖拽旋转
+  private updateDragRotation(deltaX: number, deltaY: number, camera: THREE.Camera): void {
+    if (!this.dragState.moveAxis || !this.dragState.rotationGroup || !this.dragState.rotationAxis) return;
+    
+    // 计算移动向量在屏幕移动轴上的投影长度
+    const screenMoveAxis = this.projectVectorToScreen(this.dragState.moveAxis, camera);
+    const moveVector = new THREE.Vector2(deltaX, deltaY);
+    
+    // 投影长度 (带符号)
+    // 修正方向：我们需要根据面法线和相机视角来确定正负
+    // 简单做法：
+    // 1. 计算鼠标移动向量
+    // 2. 投影到屏幕移动轴
+    // 3. 根据投影长度计算角度
+    
+    // 灵敏度：100像素 = 90度
+    const PIXELS_PER_90_DEG = 150;
+    const projection = moveVector.dot(screenMoveAxis);
+    
+    // 角度计算
+    // 需要根据面法线方向调整符号，以符合右手定则
+    // 这是一个复杂的几何问题，通常通过试错或严格的向量分析解决
+    // 这里使用一个系数，稍后可能需要根据具体轴调整
+    
+    let angle = (projection / PIXELS_PER_90_DEG) * (Math.PI / 2);
+    
+    // 修正旋转方向
+    // 旋转轴 cross 移动轴 = 法线 -> 正向
+    // 但是屏幕投影可能反向
+    // 我们观察：
+    // 比如 F 面 (Z=1)，沿 X 移动 (moveAxis=X)。旋转轴应该是 -Y (绕Y轴逆时针看起来像沿X移动)
+    // (1,0,0) cross (0,0,1) = (0,-1,0). 
+    // rotationAxis 是 (moveAxis x Normal). 
+    // 如果 moveAxis=(1,0,0), Normal=(0,0,1) -> rotAxis=(0,-1,0).
+    // 如果我们绕 (0,-1,0) 旋转正角度，F面的点会向 X 正向移动。
+    // 所以逻辑是对的。
+    // 但是 screenMoveAxis 的方向和 projectVectorToScreen 有关。
+    // projectVectorToScreen 只是方向。
+    // 如果 projection 是正的，说明鼠标沿着 moveAxis 正向移动。
+    // 那么应该产生正向位移。
+    
+    // 还有一个问题：camera 位置。如果是背面，屏幕移动方向可能反向。
+    // projectVectorToScreen 处理了透视，但没有处理“背面”。
+    // 不过由于我们只在可见面上操作，应该没问题。
+    
+    // 实时更新旋转
+    const axis = this.dragState.rotationAxis;
+    if (this.rotationGroup) {
+      this.rotationGroup.rotation.set(0, 0, 0); // 重置
+      this.rotationGroup.rotateOnWorldAxis(axis, angle);
     }
+    
+    this.dragState.currentAngle = angle;
   }
   
-  // 获取旋转参数
-  private getRotationParams(rotation: Rotation): { axis: THREE.Vector3; layer: number; angle: number } {
-    const params: Record<string, { axis: THREE.Vector3; layer: number; angle: number }> = {
-      'U':  { axis: new THREE.Vector3(0, 1, 0), layer: 1, angle: -Math.PI / 2 },
-      "U'": { axis: new THREE.Vector3(0, 1, 0), layer: 1, angle: Math.PI / 2 },
-      'D':  { axis: new THREE.Vector3(0, 1, 0), layer: -1, angle: Math.PI / 2 },
-      "D'": { axis: new THREE.Vector3(0, 1, 0), layer: -1, angle: -Math.PI / 2 },
-      'R':  { axis: new THREE.Vector3(1, 0, 0), layer: 1, angle: -Math.PI / 2 },
-      "R'": { axis: new THREE.Vector3(1, 0, 0), layer: 1, angle: Math.PI / 2 },
-      'L':  { axis: new THREE.Vector3(1, 0, 0), layer: -1, angle: Math.PI / 2 },
-      "L'": { axis: new THREE.Vector3(1, 0, 0), layer: -1, angle: -Math.PI / 2 },
-      'F':  { axis: new THREE.Vector3(0, 0, 1), layer: 1, angle: -Math.PI / 2 },
-      "F'": { axis: new THREE.Vector3(0, 0, 1), layer: 1, angle: Math.PI / 2 },
-      'B':  { axis: new THREE.Vector3(0, 0, 1), layer: -1, angle: Math.PI / 2 },
-      "B'": { axis: new THREE.Vector3(0, 0, 1), layer: -1, angle: -Math.PI / 2 },
-      'M':  { axis: new THREE.Vector3(1, 0, 0), layer: 0, angle: Math.PI / 2 },
-      "M'": { axis: new THREE.Vector3(1, 0, 0), layer: 0, angle: -Math.PI / 2 },
-      'E':  { axis: new THREE.Vector3(0, 1, 0), layer: 0, angle: Math.PI / 2 },
-      "E'": { axis: new THREE.Vector3(0, 1, 0), layer: 0, angle: -Math.PI / 2 },
-      'S':  { axis: new THREE.Vector3(0, 0, 1), layer: 0, angle: -Math.PI / 2 },
-      "S'": { axis: new THREE.Vector3(0, 0, 1), layer: 0, angle: Math.PI / 2 },
-    };
-    return params[rotation];
+  // 结束拖拽
+  public async endDrag(): Promise<Rotation | null> {
+    if (!this.dragState.isActive) return null;
+    
+    // 如果没有锁定，直接取消
+    if (!this.dragState.isLocked || !this.dragState.rotationGroup || !this.dragState.rotationAxis) {
+      this.dragState.isActive = false;
+      return null;
+    }
+    
+    const currentAngle = this.dragState.currentAngle;
+    const group = this.dragState.rotationGroup;
+    const axis = this.dragState.rotationAxis;
+    
+    // 计算最近的90度倍数
+    const snapAngle = Math.round(currentAngle / (Math.PI / 2)) * (Math.PI / 2);
+    
+    // 动画吸附
+    await this.animateSnap(group, axis, currentAngle, snapAngle);
+    
+    // 将方块放回场景
+    // 注意：attach/detach 会自动处理变换矩阵
+    // 我们需要先获取所有子对象，因为 detach 会修改 children 数组
+    const children = [...group.children];
+    children.forEach(child => {
+      this.scene.attach(child);
+      this.roundPosition(child as THREE.Mesh);
+    });
+    
+    // 移除组
+    this.scene.remove(group);
+    this.dragState.rotationGroup = null;
+    this.rotationGroup = null;
+    this.dragState.isActive = false;
+    this.dragState.isLocked = false;
+    
+    // 只有当旋转了 90 度倍数且不为 0 时才更新逻辑状态
+    if (Math.abs(snapAngle) > 0.1) {
+      // 确定旋转符号
+      // 此时 cubies 已经物理旋转了。我们需要更新 cubejs 状态
+      // 根据 axis 和 angle 生成 Rotation 字符串
+      const rotation = this.getRotationFromAxisAngle(axis, snapAngle, this.dragState.rotationLayer);
+      if (rotation) {
+        this.updateCubeState(rotation);
+        this.moveHistory.push(rotation);
+        return rotation;
+      }
+    }
+    
+    return null;
   }
-  
+
+  // 动画吸附
+  private animateSnap(group: THREE.Group, axis: THREE.Vector3, startAngle: number, endAngle: number): Promise<void> {
+    return new Promise(resolve => {
+      const duration = 150;
+      const startTime = Date.now();
+      
+      const animate = () => {
+        const elapsed = Date.now() - startTime;
+        const progress = Math.min(elapsed / duration, 1);
+        
+        // 缓动函数
+        const ease = 1 - Math.pow(1 - progress, 3);
+        
+        const current = startAngle + (endAngle - startAngle) * ease;
+        
+        group.rotation.set(0, 0, 0);
+        group.rotateOnWorldAxis(axis, current);
+        
+        if (progress < 1) {
+          requestAnimationFrame(animate);
+        } else {
+          resolve();
+        }
+      };
+      
+      animate();
+    });
+  }
+
+  // 根据轴和角度获取 Rotation 字符串
+  private getRotationFromAxisAngle(axis: THREE.Vector3, angle: number, layer: number): Rotation | null {
+    // 规范化角度到 (-PI, PI]
+    let normAngle = angle % (Math.PI * 2);
+    if (normAngle > Math.PI) normAngle -= Math.PI * 2;
+    if (normAngle <= -Math.PI) normAngle += Math.PI * 2;
+    
+    // 确定圈数 (1=90, 2=180, -1=-90)
+    const turns = Math.round(normAngle / (Math.PI / 2));
+    if (turns === 0) return null;
+    
+    let face: string = '';
+    
+    // 确定面
+    if (Math.abs(axis.x) > 0.5) { // X轴
+      if (layer === 1) face = 'R';
+      else if (layer === -1) face = 'L';
+      else face = 'M';
+    } else if (Math.abs(axis.y) > 0.5) { // Y轴
+      if (layer === 1) face = 'U';
+      else if (layer === -1) face = 'D';
+      else face = 'E';
+    } else { // Z轴
+      if (layer === 1) face = 'F';
+      else if (layer === -1) face = 'B';
+      else face = 'S';
+    }
+    
+    if (!face) return null;
+    
+    // 确定后缀
+    // 注意：不同面的正向旋转定义可能不同
+    // R, U, F 的正向旋转符合右手定则（绕轴逆时针）
+    // L, D, B 的正向旋转符合左手定则（或者说是从外部看的顺时针）
+    // Three.js 的旋转是数学上的右手定则
+    
+    // 标准魔方符号定义：
+    // R: 绕 X 轴逆时针 (从右看顺时针? 不，R是从右面看顺时针)
+    // 让我理一下标准符号：
+    // R: 右面顺时针。从右向左看(X轴负向)，顺时针。其实是绕 X 轴负向旋转90度。即 angle = -PI/2
+    // L: 左面顺时针。从左向右看(X轴正向)，顺时针。其实是绕 X 轴正向旋转90度。即 angle = PI/2
+    // U: 上面顺时针。绕 Y 轴负向。angle = -PI/2
+    // D: 下面顺时针。绕 Y 轴正向。angle = PI/2
+    // F: 前面顺时针。绕 Z 轴负向。angle = -PI/2
+    // B: 后面顺时针。绕 Z 轴正向。angle = PI/2
+    
+    // 我们的 axis 是世界轴 (1,0,0), (0,1,0), (0,0,1)。
+    // rotateOnWorldAxis(axis, angle) 使用右手定则：拇指指向 axis，四指弯曲方向为正角度。
+    
+    // 映射表:
+    // Axis X (1,0,0): Positive Angle -> L' (L inverse) or R (R normal)?
+    // R normal: Right face clockwise. Axis points out of Right face (X+). Clockwise around X+ is Negative Angle.
+    // So R = -PI/2 around X.
+    // L normal: Left face clockwise. Axis points out of Left face (X-). Clockwise around X- is Positive Angle around X+.
+    // So L = PI/2 around X.
+    
+    // 总结:
+    // X轴: -PI/2 -> R, +PI/2 -> R'
+    //      +PI/2 -> L, -PI/2 -> L'
+    //      -PI/2 -> M', +PI/2 -> M (M follows L direction convention usually? No, M follows L)
+    
+    // Y轴: -PI/2 -> U, +PI/2 -> U'
+    //      +PI/2 -> D, -PI/2 -> D'
+    //      -PI/2 -> E', +PI/2 -> E (E follows D)
+    
+    // Z轴: -PI/2 -> F, +PI/2 -> F'
+    //      +PI/2 -> B, -PI/2 -> B'
+    //      -PI/2 -> S, +PI/2 -> S' (S follows F)
+    
+    let suffix = '';
+    const isNegative90 = turns === -1;
+    const isPositive90 = turns === 1;
+    const is180 = Math.abs(turns) === 2;
+    
+    if (is180) suffix = '2';
+    
+    let resultRotation = face;
+    
+    // 根据面和角度判断后缀
+    switch (face) {
+      case 'R':
+        if (isNegative90) suffix = '';
+        else if (isPositive90) suffix = "'";
+        break;
+      case 'L':
+        if (isPositive90) suffix = '';
+        else if (isNegative90) suffix = "'";
+        break;
+      case 'U':
+        if (isNegative90) suffix = '';
+        else if (isPositive90) suffix = "'";
+        break;
+      case 'D':
+        if (isPositive90) suffix = '';
+        else if (isNegative90) suffix = "'";
+        break;
+      case 'F':
+        if (isNegative90) suffix = '';
+        else if (isPositive90) suffix = "'";
+        break;
+      case 'B':
+        if (isPositive90) suffix = '';
+        else if (isNegative90) suffix = "'";
+        break;
+      case 'M': // Follows L
+        if (isPositive90) suffix = '';
+        else if (isNegative90) suffix = "'";
+        break;
+      case 'E': // Follows D
+        if (isPositive90) suffix = '';
+        else if (isNegative90) suffix = "'";
+        break;
+      case 'S': // Follows F
+        if (isNegative90) suffix = '';
+        else if (isPositive90) suffix = "'";
+        break;
+    }
+    
+    return (face + suffix) as Rotation;
+  }
+
   // 更新魔方状态
   private updateCubeState(rotation: Rotation): void {
     if (!this.cubeState) return;
@@ -998,8 +1179,11 @@ export class RubiksCube {
     
     this.dragState.isActive = false;
     this.dragState.hitCubie = null;
-    this.dragState.availableDirections = [];
-    this.dragState.currentDirectionIndex = -1;
+    this.dragState.isLocked = false;
+    this.dragState.rotationAxis = null;
+    this.dragState.rotationGroup = null;
+    this.dragState.moveAxis = null;
+    this.dragState.currentAngle = 0;
   }
   
   // 判断是否正在拖拽

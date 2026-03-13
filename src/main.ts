@@ -837,7 +837,7 @@ function initScene(): void {
     if (!isDraggingCube || !mainCamera) return;
     if (isSolving) return;
     
-    rubiksCube.handleDragMove(event.clientX, event.clientY);
+    rubiksCube.handleDragMove(event.clientX, event.clientY, mainCamera);
   };
 
   // 鼠标抬起 - 执行旋转
