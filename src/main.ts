@@ -1,3 +1,4 @@
+import './index.css';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RubiksCube, Rotation } from './RubiksCube';
@@ -1650,3 +1651,6 @@ function updateHistoryDisplay(): void {
 function delay(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
+
+// 启动应用
+initApp();
